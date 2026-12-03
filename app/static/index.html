@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KNX MQTT Gateway</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --line:#dde1e6; --text:#1d2329; --muted:#66707a; --accent:#0b72c4; --ok:#1e8e3e; --warn:#c77700; --err:#c5221f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:24px; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); }
+  header h1 { font-size:17px; margin:0; }
+  nav button { border:0; background:none; padding:8px 12px; font:inherit; color:var(--muted); cursor:pointer; border-bottom:2px solid transparent; }
+  nav button.active { color:var(--text); border-color:var(--accent); font-weight:600; }
+  .pills { margin-left:auto; display:flex; gap:10px; }
+  .pill { padding:3px 10px; border-radius:12px; background:#eceff1; font-size:12px; }
+  .pill b { font-weight:600; }
+  .connected { color:var(--ok); } .connecting { color:var(--warn); } .error, .disconnected { color:var(--err); } .disabled { color:var(--muted); }
+  main { padding:20px; max-width:1300px; margin:0 auto; }
+  section { display:none; } section.active { display:block; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px 18px; }
+  .card h2 { font-size:15px; margin:0 0 12px; }
+  label.row { display:grid; grid-template-columns:150px 1fr; align-items:center; gap:10px; margin:8px 0; }
+  input[type=text], input[type=number], input[type=password], select { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:5px; font:inherit; }
+  button.primary { background:var(--accent); color:#fff; border:0; border-radius:5px; padding:8px 16px; font:inherit; cursor:pointer; }
+  button.small { padding:3px 8px; font-size:12px; border:1px solid var(--line); background:#fff; border-radius:4px; cursor:pointer; }
+  .hint { color:var(--muted); font-size:12px; }
+  .msg { margin-top:10px; font-size:13px; }
+  table { width:100%; border-collapse:collapse; background:var(--card); }
+  th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }
+  th { position:sticky; top:0; background:#eef1f4; font-weight:600; font-size:12px; }
+  td.mono, .mono { font-family:ui-monospace, Consolas, monospace; font-size:12.5px; }
+  .tablewrap { max-height:calc(100vh - 210px); overflow:auto; border:1px solid var(--line); border-radius:8px; }
+  .toolbar { display:flex; gap:10px; align-items:center; margin-bottom:12px; flex-wrap:wrap; }
+  .toolbar input[type=text] { width:260px; }
+  td input.val { width:80px; padding:3px 5px; }
+  td input.dpt { width:72px; padding:3px 5px; }
+  td.flash { background:#fff3c4; transition:background .2s; }
+  td.err { color:var(--err); }
+  tr.in td:first-child { border-left:3px solid var(--ok); } tr.out td:first-child { border-left:3px solid var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>KNX ⇄ MQTT Gateway</h1>
+  <nav>
+    <button data-tab="config" class="active">Kết nối</button>
+    <button data-tab="gas">Group address</button>
+    <button data-tab="monitor">Group monitor</button>
+  </nav>
+  <div class="pills">
+    <span class="pill">KNX: <b id="st-knx">…</b></span>
+    <span class="pill">MQTT: <b id="st-mqtt">…</b></span>
+  </div>
+</header>
+
+<main>
+  <!-- Kết nối -->
+  <section id="config" class="active">
+    <div class="grid">
+      <form class="card" id="f-knx">
+        <h2>KNX/IP</h2>
+        <label class="row">Bật <input type="checkbox" name="enabled"></label>
+        <label class="row">Kiểu kết nối
+          <select name="connection_type">
+            <option value="tunneling">Tunneling UDP</option>
+            <option value="tunneling_tcp">Tunneling TCP</option>
+            <option value="routing">Routing (multicast)</option>
+          </select></label>
+        <label class="row">Host interface <input type="text" name="host" placeholder="192.168.1.200"></label>
+        <label class="row">Port <input type="number" name="port"></label>
+        <label class="row">Route back / NAT <input type="checkbox" name="route_back"></label>
+        <label class="row">Local IP <input type="text" name="local_ip" placeholder="để trống = tự chọn"></label>
+        <label class="row">Individual address <input type="text" name="individual_address" placeholder="chỉ cho routing, vd 1.1.250"></label>
+        <p class="hint">Bật route back khi gateway nằm sau NAT (ví dụ VM VMware NAT).</p>
+        <p class="hint" id="knx-info"></p>
+      </form>
+      <form class="card" id="f-mqtt">
+        <h2>MQTT broker</h2>
+        <label class="row">Bật <input type="checkbox" name="enabled"></label>
+        <label class="row">Host <input type="text" name="host"></label>
+        <label class="row">Port <input type="number" name="port"></label>
+        <label class="row">Username <input type="text" name="username" autocomplete="off"></label>
+        <label class="row">Password <input type="password" name="password" autocomplete="new-password"></label>
+        <label class="row">Client ID <input type="text" name="client_id"></label>
+        <label class="row">Tiền tố topic <input type="text" name="prefix"></label>
+        <p class="hint" id="topic-hint"></p>
+        <p class="hint" id="mqtt-info"></p>
+      </form>
+    </div>
+    <p><button class="primary" id="save-config">Lưu và kết nối lại</button> <span class="msg" id="config-msg"></span></p>
+  </section>
+
+  <!-- Group address -->
+  <section id="gas">
+    <div class="card" style="margin-bottom:16px">
+      <h2>Import project ETS (.knxproj)</h2>
+      <form id="f-import" class="toolbar">
+        <input type="file" name="file" accept=".knxproj" required>
+        <input type="password" name="password" placeholder="Mật khẩu project (nếu có)" autocomplete="off">
+        <button class="primary" type="submit">Import</button>
+        <span class="msg" id="import-msg"></span>
+      </form>
+      <p class="hint">Luật tự động: cờ W → Command (cho ghi từ MQTT), T hoặc R → Feedback (publish /state), R → đọc khi khởi động. Import lại sẽ giữ các dòng đã sửa tay.</p>
+    </div>
+    <div class="toolbar">
+      <input type="text" id="ga-filter" placeholder="Lọc theo GA hoặc tên">
+      <span class="hint" id="ga-count"></span>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th>GA</th><th>Tên</th><th>Nhóm</th><th>DPT</th><th>Cờ</th>
+          <th title="Publish lên MQTT">Publish</th><th title="Cho phép ghi từ MQTT">Command</th><th title="Publish /state">Feedback</th><th title="Đọc khi khởi động">Đọc KĐ</th>
+          <th>Giá trị gần nhất</th><th>Thử</th>
+        </tr></thead>
+        <tbody id="ga-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Monitor -->
+  <section id="monitor">
+    <div class="toolbar">
+      <button class="small" id="mon-clear">Xoá màn hình</button>
+      <label><input type="checkbox" id="mon-pause"> Tạm dừng</label>
+      <span class="hint">Xanh lá: telegram từ bus. Xanh dương: gateway gửi.</span>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Thời gian</th><th>Nguồn</th><th>GA</th><th>Tên</th><th>Loại</th><th>DPT</th><th>Giá trị</th><th>Byte</th></tr></thead>
+        <tbody id="mon-body"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const api = async (path, opts = {}) => {
+  const r = await fetch(path, { headers: opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {}, ...opts });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || r.statusText);
+  return data;
+};
+const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = v => v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+
+// Tabs
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button, section").forEach(e => e.classList.remove("active"));
+  b.classList.add("active"); $("#" + b.dataset.tab).classList.add("active");
+  if (b.dataset.tab === "gas") loadGas();
+});
+
+// Trạng thái
+async function refreshStatus() {
+  try {
+    const s = await api("/api/status");
+    $("#st-knx").textContent = s.knx.state; $("#st-knx").className = s.knx.state;
+    $("#st-mqtt").textContent = s.mqtt.state; $("#st-mqtt").className = s.mqtt.state;
+    $("#knx-info").textContent = s.knx.state === "connected" ? `Địa chỉ tunnel: ${s.knx.address}` : (s.knx.error ? "Lỗi: " + s.knx.error : "");
+    $("#mqtt-info").textContent = s.mqtt.error ? "Lỗi: " + s.mqtt.error : "";
+  } catch { $("#st-knx").textContent = $("#st-mqtt").textContent = "mất kết nối web"; }
+}
+
+// Cấu hình
+function fillForm(form, values) {
+  for (const el of form.elements) {
+    if (!el.name || !(el.name in values)) continue;
+    if (el.type === "checkbox") el.checked = !!values[el.name]; else el.value = values[el.name];
+  }
+}
+function readForm(form) {
+  const out = {};
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    out[el.name] = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value.trim();
+  }
+  return out;
+}
+function topicHint() {
+  const p = $("#f-mqtt").elements.prefix.value || "knxgw";
+  $("#topic-hint").innerHTML = `Topic: <span class="mono">${esc(p)}/status</span>, <span class="mono">${esc(p)}/knx/0/0/1/state | event | set | error</span>`;
+}
+async function loadConfig() {
+  const c = await api("/api/config");
+  fillForm($("#f-knx"), c.knx); fillForm($("#f-mqtt"), c.mqtt); topicHint();
+}
+$("#f-mqtt").elements.prefix.oninput = topicHint;
+$("#save-config").onclick = async () => {
+  $("#config-msg").textContent = "Đang lưu…";
+  try {
+    await api("/api/config", { method: "PUT", body: JSON.stringify({ knx: readForm($("#f-knx")), mqtt: readForm($("#f-mqtt")) }) });
+    $("#config-msg").textContent = "Đã lưu. Đang kết nối lại…";
+    setTimeout(refreshStatus, 1500);
+  } catch (e) { $("#config-msg").textContent = "Lỗi: " + e.message; }
+};
+
+// Group address
+let gas = {};
+async function loadGas() { gas = await api("/api/gas"); renderGas(); }
+function renderGas() {
+  const q = $("#ga-filter").value.trim().toLowerCase();
+  const rows = Object.entries(gas).filter(([ga, c]) => !q || ga.includes(q) || (c.name || "").toLowerCase().includes(q));
+  $("#ga-count").textContent = `${rows.length} / ${Object.keys(gas).length} GA`;
+  const cb = (ga, k, v) => `<input type="checkbox" data-ga="${esc(ga)}" data-k="${k}" ${v ? "checked" : ""}>`;
+  $("#ga-body").innerHTML = rows.map(([ga, c]) => `<tr>
+    <td class="mono">${esc(ga)}</td><td>${esc(c.name)}</td><td class="hint">${esc(c.group)}</td>
+    <td><input class="dpt mono" data-ga="${esc(ga)}" value="${esc(c.dpt)}"></td><td class="mono">${esc(c.flags)}</td>
+    <td>${cb(ga, "publish", c.publish)}</td><td>${cb(ga, "command", c.command)}</td><td>${cb(ga, "feedback", c.feedback)}</td><td>${cb(ga, "read_on_start", c.read_on_start)}</td>
+    <td class="mono" data-last="${esc(ga)}" title="${esc(c.last ? c.last.ts + ' từ ' + c.last.src : '')}">${esc(fmt(c.last?.value))}</td>
+    <td><input class="val mono" data-ga="${esc(ga)}" placeholder="giá trị"> <button class="small" data-act="write" data-ga="${esc(ga)}">Ghi</button> <button class="small" data-act="read" data-ga="${esc(ga)}">Đọc</button></td>
+  </tr>`).join("") || `<tr><td colspan="11" class="hint">Chưa có GA. Hãy import file .knxproj ở trên.</td></tr>`;
+}
+$("#ga-filter").oninput = renderGas;
+$("#ga-body").addEventListener("change", async e => {
+  const el = e.target, ga = el.dataset.ga;
+  if (!ga) return;
+  const body = { ga };
+  if (el.type === "checkbox") body[el.dataset.k] = el.checked;
+  else if (el.classList.contains("dpt")) body.dpt = el.value.trim();
+  else return;
+  try { gas[ga] = { ...gas[ga], ...(await api("/api/gas/update", { method: "POST", body: JSON.stringify(body) })) }; }
+  catch (err) { alert(err.message); }
+});
+$("#ga-body").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  const ga = b.dataset.ga;
+  try {
+    if (b.dataset.act === "read") {
+      await api("/api/read", { method: "POST", body: JSON.stringify({ ga }) });
+      const cell = lastCell(ga);
+      if (cell) { cell.textContent = "đang đọc…"; cell.className = "mono hint"; }
+      clearTimeout(pendingRead[ga]);
+      pendingRead[ga] = setTimeout(() => {
+        const c = lastCell(ga);
+        if (c) { c.textContent = "không phản hồi"; c.className = "mono err"; c.title = "Không thiết bị nào trả lời. GA cần có object bật cờ R."; }
+      }, 2500);
+    } else {
+      const raw = $(`input.val[data-ga="${CSS.escape(ga)}"]`).value.trim();
+      let value; try { value = JSON.parse(raw); } catch { value = raw; }
+      await api("/api/write", { method: "POST", body: JSON.stringify({ ga, value }) });
+    }
+  } catch (err) { alert(err.message); }
+});
+$("#f-import").onsubmit = async e => {
+  e.preventDefault();
+  $("#import-msg").textContent = "Đang đọc project, có thể mất vài chục giây…";
+  try {
+    const r = await api("/api/import", { method: "POST", body: new FormData(e.target) });
+    $("#import-msg").textContent = `Đã import ${r.count} GA.`; loadGas();
+  } catch (err) { $("#import-msg").textContent = "Lỗi: " + err.message; }
+};
+
+// Monitor
+let lastId = 0;
+const pendingRead = {};
+const lastCell = ga => document.querySelector(`td[data-last="${CSS.escape(ga)}"]`);
+async function pollMonitor() {
+  if ($("#mon-pause").checked) return;
+  try {
+    const list = await api("/api/telegrams?after=" + lastId);
+    if (!list.length) return;
+    lastId = list[list.length - 1].id;
+    const html = list.reverse().map(t => `<tr class="${t.direction}">
+      <td class="mono">${esc(t.ts.slice(11, 23))}</td><td class="mono">${esc(t.src)}</td><td class="mono">${esc(t.ga)}</td><td>${esc(t.name)}</td>
+      <td>${esc(t.type)}</td><td class="mono">${esc(t.dpt)}</td><td class="mono">${esc(fmt(t.value))}</td><td class="mono hint">${esc(t.raw)}</td></tr>`).join("");
+    const body = $("#mon-body");
+    body.insertAdjacentHTML("afterbegin", html);
+    while (body.rows.length > 500) body.deleteRow(-1);
+    // cập nhật cột "Giá trị gần nhất" ở tab GA (list đã đảo: mới nhất trước, nên duyệt ngược)
+    list.slice().reverse().forEach(t => {
+      if (!gas[t.ga] || (t.type !== "write" && t.type !== "response")) return;
+      gas[t.ga].last = { value: t.value, ts: t.ts, src: t.src };
+      clearTimeout(pendingRead[t.ga]);
+      const cell = lastCell(t.ga);
+      if (!cell) return;
+      cell.textContent = fmt(t.value); cell.title = `${t.ts} từ ${t.src}`;
+      cell.className = "mono flash"; setTimeout(() => cell.classList.remove("flash"), 1200);
+    });
+  } catch {}
+}
+$("#mon-clear").onclick = () => { $("#mon-body").innerHTML = ""; };
+
+loadConfig(); refreshStatus(); loadGas();
+setInterval(refreshStatus, 3000);
+setInterval(pollMonitor, 1000);
+</script>
+</body>
+</html>
